@@ -42,12 +42,20 @@ module c7bcsr (
    output [2:0]                   csr_dmw0_vseg,
    output [2:0]                   csr_dmw1_pseg,
    output [2:0]                   csr_dmw1_vseg,
+   output [1:0]                   csr_dmw0_mat,
+   output [1:0]                   csr_dmw1_mat,
    output                         csr_ifu_ic_en, 
    output                         csr_ifu_ic_en_pls,
    output                         csr_ecl_timer_intr,
    output [12:0]                  csr_ecfg_lie,
 
    input                          ext_intr_sync,
+
+   // asynchronous write error of a buffered store (STB)
+   input                          lsu_stb_err,
+   input                          lsu_stb_err_ovf,
+   input  [31:0]                  lsu_stb_err_vaddr,
+   output                         csr_lsu_stb_err_clr,
 
    output [18:0]                  csr_tlbehi_vppn,
 
@@ -1576,7 +1584,8 @@ module c7bcsr (
    wire [`LESTAT_IS] estat_is;
    assign estat_is = {
                      1'b0,        // ??
-                     7'b0,        // HWI1~HWI7
+                     6'b0,        // HWI2~HWI7
+                     lsu_stb_err, // HWI1, STB write error (level)
 		     ext_intr_sync, // HWI0
                      ticlr_clr,   // TI
                      1'b0         // IPI
@@ -1685,6 +1694,33 @@ module c7bcsr (
                  compen_ic
 		 };
 
+   //
+   //  SELF DEFINED: STBERR (STB WRITE ERROR) 0x102, STBEVA 0x103
+   //
+   //  A buffered store whose write gets an error response has already
+   //  finished, so the error is reported asynchronously: the STB keeps it
+   //  until it is cleared and raises ESTAT.IS bit 5 (HWI1).
+   //    STBERR bit 0  E    error pending, write 1 to clear
+   //           bit 1  OVF  more than one error since the last clear
+   //    STBEVA        virtual address of the first faulting store (RO)
+   //
+
+   wire [31:0]        stberr;
+   wire [31:0]        stbeva;
+   wire               stberr_wen;
+
+   assign stberr_wen = (csr_waddr == `LCSR_STBERR) && csr_wen;
+
+   assign csr_lsu_stb_err_clr = stberr_wen & csr_mask[`LSTBERR_E] & csr_wdata[`LSTBERR_E];
+
+   assign stberr = {
+                 30'b0,
+                 lsu_stb_err_ovf,
+                 lsu_stb_err
+                 };
+
+   assign stbeva = lsu_stb_err_vaddr;
+
 
    //
    //  DMW0 0x180
@@ -1775,6 +1811,7 @@ module c7bcsr (
 
    assign csr_dmw0_pseg = dmw0_pseg;
    assign csr_dmw0_vseg = dmw0_vseg;
+   assign csr_dmw0_mat = dmw0_mat;
 
    //
    //  DMW1 0x181
@@ -1865,6 +1902,7 @@ module c7bcsr (
    
    assign csr_dmw1_pseg = dmw1_pseg;
    assign csr_dmw1_vseg = dmw1_vseg;
+   assign csr_dmw1_mat = dmw1_mat;
 
 
    // both rising edge and falling edge
@@ -1889,6 +1927,8 @@ module c7bcsr (
                           {32{csr_raddr == `LCSR_TICLR}}    & ticlr  |
                           {32{csr_raddr == `LCSR_BSEC}}     & bsec   |
                           {32{csr_raddr == `LCSR_COMPEN}}   & compen |
+                         {32{csr_raddr == `LCSR_STBERR}}   & stberr |
+                         {32{csr_raddr == `LCSR_STBEVA}}   & stbeva |
                           {32{csr_raddr == `LCSR_SAVE0}}    & save0  |
                           {32{csr_raddr == `LCSR_SAVE1}}    & save1  |
                           {32{csr_raddr == `LCSR_SAVE2}}    & save2  |

@@ -69,6 +69,8 @@
 // self defined
 `define LCSR_BSEC          `LCSR_BIT'h0_1_0_0 //
 `define LCSR_COMPEN        `LCSR_BIT'h0_1_0_1 //
+`define LCSR_STBERR        `LCSR_BIT'h0_1_0_2 // STB write error status
+`define LCSR_STBEVA        `LCSR_BIT'h0_1_0_3 // STB write error address
 
 
 //// CSR
@@ -339,3 +341,7 @@
 `define LBSEC_EF       0
 
 `define LCOMPEN_IC     0
+
+// STBERR 0x1_0_2: bit 0 error pending (write 1 to clear), bit 1 overflow
+`define LSTBERR_E      0
+`define LSTBERR_OVF    1

@@ -5,7 +5,7 @@ previous mode (CRMD/PRMD), exception state (ESTAT/ERA/BADV/EENTRY), the TLB
 interface registers (TLBIDX/TLBEHI/TLBELO0/1/ASID/PGD*/TLBRENTRY), the
 direct-mapped windows (DMW0/1), the timer (TCFG/TVAL/TICLR), the 64-bit
 stable counter (RDTIMEL/RDTIMEH), LLBCTL, SAVE0-3 and two
-implementation-specific registers (BSEC, COMPEN).
+implementation-specific registers (BSEC, COMPEN, STBERR, STBEVA).
 
 It is instantiated once, as `u_csr` in `c7bexu` (`c7bexu/rtl/c7bexu.v:738`).
 Reads are combinational from `csr_raddr`. Writes and hardware updates take
@@ -93,7 +93,7 @@ value is 0 unless stated.
 |---|---|---|---|---|
 | 0x0 | CRMD | PLV[1:0], IE[2], DA[3], PG[4] | 0x8 (DA=1, `c7bcsr.v:279`) | PLV/IE are loaded with `csr_wdata` when any mask bit of the field is set; the 2-bit PLV has no per-bit merge (`c7bcsr.v:189,195`). DA/PG: per-bit mask. Exception: PLV=0, IE=0. ERTN: PLV/IE from PRMD. TLBR: DA=1, PG=0. ERTN in refill context: DA=0, PG=1. DATF/DATM/WE read 0. |
 | 0x1 | PRMD | PPLV[1:0], PIE[2] | 0 | Loaded with `csr_wdata` when the field mask is non-zero (`c7bcsr.v:342-376`). Exception: PPLV<=CRMD.PLV, PIE<=CRMD.IE. No PWE. |
-| 0x4 | ECFG | LIE[12:0] | LIE = 0x18 | Masked write. LIE bit n enables ESTAT.IS bit n: bit 3 timer, bit 4 external interrupt. Exported as `csr_ecfg_lie` and applied in `c7bexu` before `pic`. Reset enables TI and HWI0 (the LA32R manual specifies 0) so software that never writes ECFG still gets interrupts. VS[18:16] reads 0. |
+| 0x4 | ECFG | LIE[12:0] | LIE = 0x18 | Masked write. LIE bit n enables ESTAT.IS bit n: bit 3 timer, bit 4 external interrupt, bit 5 store buffer write error. Exported as `csr_ecfg_lie` and applied in `c7bexu` before `pic`. Reset enables TI and HWI0 (the LA32R manual specifies 0) so software that never writes ECFG still gets interrupts. VS[18:16] reads 0. |
 | 0x5 | ESTAT | SIS[1:0], IS[12:2], Ecode[21:16], EsubCode[30:22] | 0 | Only SIS is writable. IS is read-only. Ecode/EsubCode are loaded on every exception (`c7bcsr.v:1547-1565`), not changed by ERTN. |
 | 0x6 | ERA | [31:0] | 0 | Masked write. Loaded on exception (see ERA workaround). |
 | 0x7 | BADV | [31:0] | 0 | Masked write. Loaded with `ecl_csr_badv_w` on every exception, including ones that do not define BADV (`c7bcsr.v:469`). |
@@ -114,6 +114,8 @@ value is 0 unless stated.
 | 0x88 | TLBRENTRY | [31:0] | 0 | Masked write of all 32 bits. |
 | 0x100 | BSEC | EF[0] | 0 | Implementation-specific. `nxt = wdata | ef`: once set, only reset clears it (`c7bcsr.v:1597`). Not exported. |
 | 0x101 | COMPEN | IC[0] | 0 | Implementation-specific I-cache enable (`csr_ifu_ic_en`). `csr_ifu_ic_en_pls` pulses in the write cycle when IC toggles (`c7bcsr.v:1829`). |
+| 0x102 | STBERR | E[0], OVF[1] | 0 | Implementation-specific. Asynchronous write error of a buffered store, kept in the LSU store buffer: E = error pending (`lsu_stb_err`, also ESTAT.IS bit 5), OVF = more than one error since the last clear. Writing 1 to E (with the mask) clears both (`csr_lsu_stb_err_clr`). |
+| 0x103 | STBEVA | VA[31:0] | - | Implementation-specific, read only. Virtual address of the first failed buffered store (`lsu_stb_err_vaddr`). |
 | 0x180 | DMW0 | PLV0[0], PLV3[3], MAT[5:4], PSEG[27:25], VSEG[31:29] | 0 | Masked write per field. Only PSEG/VSEG are exported. |
 | 0x181 | DMW1 | as DMW0 | 0 | As DMW0. |
 
@@ -333,12 +335,13 @@ effect outside the CSR file.
 
 ## Interrupt status (ESTAT.IS)
 
-`estat_is[12:2] = {1'b0, 7'b0, ext_intr_sync, ticlr_clr, 1'b0}`
+`estat_is[12:2] = {1'b0, 6'b0, lsu_stb_err, ext_intr_sync, ticlr_clr, 1'b0}`
 (`c7bcsr.v:1535-1541`):
 
 | ESTAT bit | Content |
 |---|---|
-| 12, 11:5, 2 | 0 |
+| 12, 11:6, 2 | 0 |
+| 5 | `lsu_stb_err`, store buffer write error level (until cleared through STBERR), labelled HWI1 |
 | 4 | `ext_intr_sync`, 2-flop synchronised external interrupt level (`c7bexu.v:280-287`), labelled HWI0 |
 | 3 | timer pending `ticlr_clr`, labelled TI |
 
